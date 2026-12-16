@@ -1,0 +1,90 @@
+
+name: Build DEVINE FON ROULETTE PREDICTOR Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Locate and prepare Android source
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -d "devine-fon-android" && -f "devine-fon-android/package.json" ]]; then
+            PROJECT_DIR="devine-fon-android"
+          elif [[ -f "package.json" && -d "www" ]]; then
+            PROJECT_DIR="."
+          else
+            ZIP_FILE=$(find . -maxdepth 1 -type f -name 'DEVINE_FON_ROULETTE_PREDICTOR_ANDROID_SOURCE*.zip' -print | sort -V | tail -n 1)
+
+            if [[ -z "$ZIP_FILE" ]]; then
+              ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
+            fi
+
+            if [[ -z "$ZIP_FILE" ]]; then
+              echo "No Android source folder or source ZIP found."
+              exit 1
+            fi
+
+            mkdir -p extracted
+            unzip -q "$ZIP_FILE" -d extracted
+
+            PROJECT_DIR=$(find extracted -type f -name package.json -printf '%h\n' | head -n 1)
+
+            if [[ -z "$PROJECT_DIR" || ! -d "$PROJECT_DIR/www" ]]; then
+              echo "Could not locate Capacitor project."
+              exit 1
+            fi
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Using source project: $PROJECT_DIR"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate JavaScript and detector definitions
+        run: |
+          cd "$PROJECT_DIR"
+          node --check www/app.js
+          npm test
+
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Install project, create Android platform and apply DVC branding
+        run: |
+          cd "$PROJECT_DIR"
+          npm install
+          if [[ ! -d android ]]; then npx cap add android; fi
+          npx cap sync android
+          bash scripts/apply-android-branding.sh
+
+      - name: Build debug APK
+        run: |
+          cd "$PROJECT_DIR/android"
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DEVINE-FON-ROULETTE-PREDICTOR-APK-v1.5
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          
